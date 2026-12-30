@@ -623,13 +623,13 @@ export class CalendarIntegrationService {
         start = 0;
         break;
       case 'today':
-        start = Math.min(getStartOfDayTimestamp(), now - 2 * 60 * 60 * 1000);
+        start = Math.min(getStartOfDayTimestamp(), now - (2 * 60 * 60 * 1000));
         break;
       case 'month':
-        start = now - 31 * ONE_DAY;
+        start = now - (31 * ONE_DAY);
         break;
       case 'year':
-        start = now - 365 * ONE_DAY;
+        start = now - (365 * ONE_DAY);
         break;
       case 'week':
       default:
@@ -642,7 +642,7 @@ export class CalendarIntegrationService {
     return this.requestEvents$(
       calProvider,
       start,
-      now + futureWeeks * ONE_WEEK,
+      now + (futureWeeks * ONE_WEEK),
       isForwardError,
     );
   }
