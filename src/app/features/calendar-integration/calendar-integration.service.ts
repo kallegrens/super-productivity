@@ -250,7 +250,16 @@ export class CalendarIntegrationService {
               : (itemsForProvider as ScheduleFromCalendarEvent[]),
           }),
         );
-        saveToRealLs(LS.CAL_EVENTS_CACHE, unfilteredEntries);
+        // Plugin calendar providers keep their own (IndexedDB) history cache.
+        // Duplicating thousands of historical events in localStorage can hit
+        // the quota; only the iCal providers' events are cached here.
+        const pluginProviderIds = new Set(pluginCalProviders.map((p) => p.id));
+        const cacheEntries = unfilteredEntries.map((entry, index) =>
+          pluginProviderIds.has(resultForProviders[index].providerId)
+            ? { items: [] }
+            : entry,
+        );
+        saveToRealLs(LS.CAL_EVENTS_CACHE, cacheEntries);
 
         return this._getViewFilteredCalendarEntries$(
           unfilteredEntries,

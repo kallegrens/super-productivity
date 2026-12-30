@@ -1253,6 +1253,24 @@ const isInvalidSyncTokenError = (err: unknown): boolean =>
 
 const MULTIGET_BATCH_SIZE = 50;
 
+const expandCachedCalendar = (
+  cache: CachedCalendar,
+  calendarHref: string,
+  rangeStartMs: number,
+  rangeEndMs: number,
+): PluginSearchResult[] =>
+  Object.entries(cache.resources)
+    .flatMap(([href, resource]) =>
+      expandIcalToSearchResults(
+        resource.ical,
+        calendarHref,
+        href,
+        rangeStartMs,
+        rangeEndMs,
+      ),
+    )
+    .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+
 const syncCalendarIncremental = async (
   http: PluginHttp,
   calendarHref: string,
@@ -1285,17 +1303,28 @@ const syncCalendarIncremental = async (
     if (token && isInvalidSyncTokenError(err)) {
       token = undefined;
       cache.syncToken = undefined;
-      xml = await http.request<string>(
-        'REPORT',
-        calUrl,
-        buildSyncCollectionBody(),
-        {
-          headers: { ...caldavHeaders(), Depth: '1' },
-          responseType: 'text',
-        },
-      );
+      try {
+        xml = await http.request<string>(
+          'REPORT',
+          calUrl,
+          buildSyncCollectionBody(),
+          {
+            headers: { ...caldavHeaders(), Depth: '1' },
+            responseType: 'text',
+          },
+        );
+      } catch (retryErr) {
+        if (Object.keys(cache.resources).length > 0) {
+          PluginAPI.log.warn('[CalDAV] Using cached events after failed resync');
+          return expandCachedCalendar(cache, calendarHref, rangeStartMs, rangeEndMs);
+        }
+        throw retryErr;
+      }
     } else if (isSyncUnsupportedError(err)) {
       return null;
+    } else if (Object.keys(cache.resources).length > 0) {
+      PluginAPI.log.warn('[CalDAV] Using cached events after sync failure');
+      return expandCachedCalendar(cache, calendarHref, rangeStartMs, rangeEndMs);
     } else {
       throw err;
     }
@@ -1354,17 +1383,7 @@ const syncCalendarIncremental = async (
   cache.updatedAt = Date.now();
   await saveCalendarCache(cache);
 
-  return Object.entries(cache.resources)
-    .flatMap(([href, resource]) =>
-      expandIcalToSearchResults(
-        resource.ical,
-        calendarHref,
-        href,
-        rangeStartMs,
-        rangeEndMs,
-      ),
-    )
-    .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+  return expandCachedCalendar(cache, calendarHref, rangeStartMs, rangeEndMs);
 };
 
 /** Fetch events from a single calendar via REPORT */
