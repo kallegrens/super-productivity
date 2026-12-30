@@ -73,8 +73,8 @@ import { withPluginOAuthTokenKey } from '../../plugins/oauth/plugin-oauth-token-
 import { IS_ONLINE$ } from '../../util/is-online.token';
 import { pollWhileOnline } from '../../util/poll-while-online';
 
-const ONE_MONTHS = 60 * 60 * 1000 * 24 * 31;
-const ONE_WEEK = 60 * 60 * 1000 * 24 * 7;
+const ONE_DAY = 60 * 60 * 1000 * 24;
+const ONE_WEEK = ONE_DAY * 7;
 const PLUGIN_CALENDAR_POLL_INTERVAL = 5 * 60 * 1000; // 5 minutes
 
 @Injectable({
@@ -616,10 +616,33 @@ export class CalendarIntegrationService {
     calProvider: IssueProviderCalendar,
     isForwardError = false,
   ): Observable<CalendarIntegrationEvent[]> {
+    const now = Date.now();
+    let start = now - ONE_WEEK;
+    switch (calProvider.syncRangePast) {
+      case 'all':
+        start = 0;
+        break;
+      case 'today':
+        start = Math.min(getStartOfDayTimestamp(), now - 2 * 60 * 60 * 1000);
+        break;
+      case 'month':
+        start = now - 31 * ONE_DAY;
+        break;
+      case 'year':
+        start = now - 365 * ONE_DAY;
+        break;
+      case 'week':
+      default:
+        break;
+    }
+    const futureWeeks = Math.max(
+      parseInt(calProvider.syncRangeFutureWeeks || '', 10) || 4,
+      1,
+    );
     return this.requestEvents$(
       calProvider,
-      Date.now() - ONE_WEEK,
-      Date.now() + ONE_MONTHS,
+      start,
+      now + futureWeeks * ONE_WEEK,
       isForwardError,
     );
   }
@@ -644,7 +667,6 @@ export class CalendarIntegrationService {
   }
 
   private _getCalProviderFromCache(): ScheduleCalendarMapEntry[] {
-    const now = Date.now();
     const cached = loadFromRealLs(LS.CAL_EVENTS_CACHE);
 
     // Validate that cached data is an array
@@ -654,11 +676,10 @@ export class CalendarIntegrationService {
 
     return (
       cached
-        // filter out cached entries older than one week
+        // Keep cached historical events (range is controlled per provider)
         .map((provider) => ({
           ...provider,
           items: provider.items
-            .filter((item) => item.start + item.duration >= now - ONE_WEEK)
             // Backfill issueProviderKey for events cached before it became required
             .map((item) =>
               item.issueProviderKey ? item : { ...item, issueProviderKey: 'ICAL' },
