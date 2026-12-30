@@ -75,6 +75,9 @@ import { pollWhileOnline } from '../../util/poll-while-online';
 
 const ONE_DAY = 60 * 60 * 1000 * 24;
 const ONE_WEEK = ONE_DAY * 7;
+const ONE_MONTH = ONE_DAY * 31;
+const ONE_YEAR = ONE_DAY * 365;
+const TWO_HOURS = 2 * 60 * 60 * 1000;
 const PLUGIN_CALENDAR_POLL_INTERVAL = 5 * 60 * 1000; // 5 minutes
 
 @Injectable({
@@ -623,13 +626,13 @@ export class CalendarIntegrationService {
         start = 0;
         break;
       case 'today':
-        start = Math.min(getStartOfDayTimestamp(), now - (2 * 60 * 60 * 1000));
+        start = Math.min(getStartOfDayTimestamp(), now - TWO_HOURS);
         break;
       case 'month':
-        start = now - (31 * ONE_DAY);
+        start = now - ONE_MONTH;
         break;
       case 'year':
-        start = now - (365 * ONE_DAY);
+        start = now - ONE_YEAR;
         break;
       case 'week':
       default:
@@ -639,10 +642,11 @@ export class CalendarIntegrationService {
       parseInt(calProvider.syncRangeFutureWeeks || '', 10) || 4,
       1,
     );
+    const futureMs = futureWeeks * ONE_WEEK;
     return this.requestEvents$(
       calProvider,
       start,
-      now + (futureWeeks * ONE_WEEK),
+      now + futureMs,
       isForwardError,
     );
   }
