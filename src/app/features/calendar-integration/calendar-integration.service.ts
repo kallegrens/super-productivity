@@ -643,12 +643,7 @@ export class CalendarIntegrationService {
       1,
     );
     const futureMs = futureWeeks * ONE_WEEK;
-    return this.requestEvents$(
-      calProvider,
-      start,
-      now + futureMs,
-      isForwardError,
-    );
+    return this.requestEvents$(calProvider, start, now + futureMs, isForwardError);
   }
 
   /**
