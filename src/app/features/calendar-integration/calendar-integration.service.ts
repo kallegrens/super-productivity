@@ -32,10 +32,7 @@ import {
   selectAllCalendarTaskEventIds,
 } from '../tasks/store/task.selectors';
 import { loadFromRealLs } from '../../core/persistence/local-storage';
-import {
-  loadCalendarEventsCache,
-  saveCalendarEventsCache,
-} from './calendar-event-cache';
+import { loadCalendarEventsCache, saveCalendarEventsCache } from './calendar-event-cache';
 import { lsGetJSON, lsSetJSON } from '../../util/ls-util';
 import { LS } from '../../core/persistence/storage-keys.const';
 import { Store } from '@ngrx/store';
@@ -262,12 +259,13 @@ export class CalendarIntegrationService {
             // Build unfiltered entries first so the cache preserves raw fetch data.
             // Regex filters are intentionally excluded here — they are view-level concerns
             // and must not permanently remove events that could reappear if the filter changes.
-            const unfilteredEntries: ScheduleCalendarMapEntry[] =
-              resultForProviders.map(({ itemsForProvider, providerId, didError }) => ({
+            const unfilteredEntries: ScheduleCalendarMapEntry[] = resultForProviders.map(
+              ({ itemsForProvider, providerId, didError }) => ({
                 items: didError
                   ? (cachedByProviderId.get(providerId) ?? [])
                   : (itemsForProvider as ScheduleFromCalendarEvent[]),
-              }));
+              }),
+            );
             this._calEventsCache = unfilteredEntries;
             void saveCalendarEventsCache(unfilteredEntries);
             return unfilteredEntries;
