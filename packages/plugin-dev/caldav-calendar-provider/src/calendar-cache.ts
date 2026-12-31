@@ -16,6 +16,7 @@ export interface CachedCalendar {
   key: string;
   syncToken?: string;
   ctag?: string;
+  color?: string;
   resources: Record<string, CachedResource>;
   updatedAt: number;
 }

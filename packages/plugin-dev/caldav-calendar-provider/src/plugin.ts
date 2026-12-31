@@ -484,6 +484,7 @@ const modifyICalEvent = (icalData: string, changes: Record<string, string>): str
 const DAV_NS = 'DAV:';
 const CALDAV_NS = 'urn:ietf:params:xml:ns:caldav';
 const CS_NS = 'http://calendarserver.org/ns/';
+const APPLE_ICAL_NS = 'http://apple.com/ns/ical/';
 
 /**
  * Parse an XML string into a Document, throwing on parser errors.
@@ -504,14 +505,73 @@ const parseXmlDoc = (xml: string): Document => {
 /** Build PROPFIND body for calendar discovery */
 const buildPropfindBody = (): string =>
   `<?xml version="1.0" encoding="UTF-8"?>
-<d:propfind xmlns:d="DAV:" xmlns:cs="${CS_NS}" xmlns:c="${CALDAV_NS}">
+<d:propfind xmlns:d="DAV:" xmlns:cs="${CS_NS}" xmlns:ical="${APPLE_ICAL_NS}" xmlns:c="${CALDAV_NS}">
   <d:prop>
     <d:displayname/>
     <d:resourcetype/>
     <cs:getctag/>
+    <cs:calendar-color/>
+    <ical:calendar-color/>
     <c:supported-calendar-component-set/>
   </d:prop>
 </d:propfind>`;
+
+const buildCalendarColorPropfindBody = (): string =>
+  `<?xml version="1.0" encoding="UTF-8"?>
+<d:propfind xmlns:d="DAV:" xmlns:cs="${CS_NS}" xmlns:ical="${APPLE_ICAL_NS}">
+  <d:prop>
+    <cs:calendar-color/>
+    <ical:calendar-color/>
+  </d:prop>
+</d:propfind>`;
+
+/** Parse a calendar colour from the 200 OK propstat (iCloud uses the Apple namespace). */
+const parseCalendarColor = (xml: string): string | undefined => {
+  let doc: Document;
+  try {
+    doc = parseXmlDoc(xml);
+  } catch {
+    return undefined;
+  }
+  const responses = doc.getElementsByTagNameNS(DAV_NS, 'response');
+  for (let i = 0; i < responses.length; i++) {
+    const propstats = responses[i].getElementsByTagNameNS(DAV_NS, 'propstat');
+    for (let j = 0; j < propstats.length; j++) {
+      const propstat = propstats[j];
+      const status = getXmlText(propstat, 'status');
+      if (status && !/\b200\b/.test(status)) continue;
+      for (const ns of [APPLE_ICAL_NS, CS_NS]) {
+        const el = propstat.getElementsByTagNameNS(ns, 'calendar-color')[0];
+        const value = el?.textContent?.trim();
+        if (value) return value;
+      }
+      const all = propstat.getElementsByTagName('*');
+      for (let k = 0; k < all.length; k++) {
+        if (all[k].localName === 'calendar-color') {
+          const value = all[k].textContent?.trim();
+          if (value) return value;
+        }
+      }
+    }
+  }
+  return undefined;
+};
+
+const fetchCalendarColor = async (
+  http: PluginHttp,
+  calUrl: string,
+): Promise<string | undefined> => {
+  const xml = await http.request<string>(
+    'PROPFIND',
+    ensureTrailingSlash(calUrl),
+    buildCalendarColorPropfindBody(),
+    {
+      headers: { ...caldavHeaders(), Depth: '0' },
+      responseType: 'text',
+    },
+  );
+  return parseCalendarColor(xml);
+};
 
 /** Build REPORT body for time-range event query */
 const buildCalendarQueryBody = (start: string, end: string): string =>
@@ -913,6 +973,7 @@ const veventToOccurrence = (
   calendarHref: string,
   eventHref: string,
   occurrenceMs?: number,
+  calendarColor?: string,
 ): PluginSearchResult => {
   const summary = vevent.getFirstPropertyValue('summary');
   const description = vevent.getFirstPropertyValue('description');
@@ -926,6 +987,7 @@ const veventToOccurrence = (
     duration: durationMs,
     isAllDay,
     description: typeof description === 'string' ? description : undefined,
+    ...(calendarColor ? { color: calendarColor } : {}),
   };
 };
 
@@ -953,6 +1015,7 @@ const expandIcalToSearchResults = (
   eventHref: string,
   rangeStartMs: number,
   rangeEndMs: number,
+  calendarColor?: string,
 ): PluginSearchResult[] => {
   let parsed: unknown;
   try {
@@ -1023,6 +1086,8 @@ const expandIcalToSearchResults = (
               isAllDay,
               calendarHref,
               eventHref,
+              undefined,
+              calendarColor,
             ),
           );
         }
@@ -1065,7 +1130,16 @@ const expandIcalToSearchResults = (
         if (!overlapsRange(ms, durationMs, range)) continue;
         if (exceptionTimes.has(ms)) continue;
         out.push(
-          veventToOccurrence(ve, ms, durationMs, isAllDay, calendarHref, eventHref, ms),
+          veventToOccurrence(
+            ve,
+            ms,
+            durationMs,
+            isAllDay,
+            calendarHref,
+            eventHref,
+            ms,
+            calendarColor,
+          ),
         );
         if (++emitted >= MAX_OCCURRENCES_PER_EVENT) break;
       }
@@ -1085,6 +1159,7 @@ const expandIcalToSearchResults = (
             calendarHref,
             eventHref,
             ex.recurrenceMs,
+            calendarColor,
           ),
         );
       }
@@ -1267,6 +1342,7 @@ const expandCachedCalendar = (
         href,
         rangeStartMs,
         rangeEndMs,
+        cache.color,
       ),
     )
     .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
@@ -1286,6 +1362,13 @@ const syncCalendarIncremental = async (
     resources: {},
     updatedAt: 0,
   };
+  if (!cache.color) {
+    try {
+      cache.color = await fetchCalendarColor(http, calUrl);
+    } catch {
+      // Colour is optional; keep the provider fallback if the server omits it.
+    }
+  }
 
   let token = cache.syncToken;
   let xml: string;

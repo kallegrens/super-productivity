@@ -2312,6 +2312,20 @@ END:VCALENDAR`;
   ${responses}
 </d:multistatus>`;
 
+    const colorXml = (color: string) => `<?xml version="1.0"?>
+<d:multistatus xmlns:d="DAV:">
+  <d:response>
+    <d:propstat>
+      <d:prop><calendar-color xmlns="http://apple.com/ns/ical/">${color}</calendar-color></d:prop>
+      <d:status>HTTP/1.1 200 OK</d:status>
+    </d:propstat>
+    <d:propstat>
+      <d:prop><calendar-color xmlns="http://calendarserver.org/ns/"/></d:prop>
+      <d:status>HTTP/1.1 404 Not Found</d:status>
+    </d:propstat>
+  </d:response>
+</d:multistatus>`;
+
     const eventResponse = (href: string, etag: string, data?: string) => `
   <d:response>
     <d:href>${href}</d:href>
@@ -2327,8 +2341,9 @@ END:VCALENDAR`;
     it('does an initial sync-collection + multiget, then polls incrementally without refetching bodies', async () => {
       const serverUrl = 'https://example.com/test-inc-1';
       const bodies: string[] = [];
-      const request = vi.fn(async (_method: string, _url: string, body: string) => {
+      const request = vi.fn(async (method: string, _url: string, body: string) => {
         bodies.push(body);
+        if (method === 'PROPFIND') return colorXml('#FF383CFF');
         if (body.includes('<d:sync-collection')) {
           if (body.includes('<d:sync-token/>')) {
             return syncXml('tok-1', eventResponse('/dav/cal/old.ics', 'e1'));
@@ -2353,21 +2368,23 @@ END:VCALENDAR`;
       } as any);
       expect(events1).toHaveLength(1);
       expect(events1[0].title).toBe('Old event');
-      expect(request).toHaveBeenCalledTimes(2);
+      expect(events1[0].color).toBe('#FF383CFF');
+      expect(request).toHaveBeenCalledTimes(3);
 
       const events2 = await definition.getNewIssuesForBacklog!(cfgFor(serverUrl), {
         request,
       } as any);
       expect(events2).toHaveLength(1);
       expect(events2[0].title).toBe('Old event');
-      expect(request).toHaveBeenCalledTimes(3);
-      expect(bodies[2]).toContain('<d:sync-token>tok-1</d:sync-token>');
+      expect(request).toHaveBeenCalledTimes(4);
+      expect(bodies[3]).toContain('<d:sync-token>tok-1</d:sync-token>');
     });
 
     it('applies incremental changes and deletions', async () => {
       const serverUrl = 'https://example.com/test-inc-2';
       let poll = 0;
-      const request = vi.fn(async (_method: string, _url: string, body: string) => {
+      const request = vi.fn(async (method: string, _url: string, body: string) => {
+        if (method === 'PROPFIND') return colorXml('#1FB37CFF');
         if (body.includes('<d:sync-collection')) {
           if (body.includes('<d:sync-token/>')) {
             return syncXml('tok-1', eventResponse('/dav/cal/old.ics', 'e1'));
