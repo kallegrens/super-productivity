@@ -662,7 +662,7 @@ export class CalendarIntegrationService {
         break;
     }
     const futureWeeks = Math.max(
-      parseInt(calProvider.syncRangeFutureWeeks || '', 10) || 4,
+      parseInt(String(calProvider.syncRangeFutureWeeks ?? ''), 10) || 4,
       1,
     );
     const futureMs = futureWeeks * ONE_WEEK;

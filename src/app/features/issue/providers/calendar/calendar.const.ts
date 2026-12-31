@@ -119,8 +119,7 @@ export const CALENDAR_FORM_CFG_NEW: ConfigFormSection<IssueProviderCalendar> = {
       templateOptions: {
         label: T.GCF.CALENDARS.SYNC_RANGE_FUTURE_WEEKS,
         description: T.GCF.CALENDARS.SYNC_RANGE_FUTURE_WEEKS_DESCRIPTION,
-        type: 'number',
-        min: 1,
+        pattern: '^[0-9]*$',
       },
     },
     {
