@@ -1328,24 +1328,81 @@ const isInvalidSyncTokenError = (err: unknown): boolean =>
 
 const MULTIGET_BATCH_SIZE = 50;
 
+const EXPANSION_HORIZON_BUFFER_MS = DAY_MS;
+
+const eventOverlapsRange = (
+  event: PluginSearchResult,
+  rangeStartMs: number,
+  rangeEndMs: number,
+): boolean => {
+  const start = event.start ?? 0;
+  const duration = event.duration ?? 0;
+  return start < rangeEndMs && (start >= rangeStartMs || start + duration > rangeStartMs);
+};
+
+/**
+ * Return cached expanded events for the requested range, expanding only what
+ * is missing (changed resources or a range outside the cached horizon).
+ */
 const expandCachedCalendar = (
   cache: CachedCalendar,
   calendarHref: string,
   rangeStartMs: number,
   rangeEndMs: number,
-): PluginSearchResult[] =>
-  Object.entries(cache.resources)
-    .flatMap(([href, resource]) =>
-      expandIcalToSearchResults(
+): { events: PluginSearchResult[]; changed: boolean } => {
+  let changed = false;
+  const hasValidRange =
+    cache.expandedStartMs !== undefined &&
+    cache.expandedEndMs !== undefined &&
+    rangeStartMs >= cache.expandedStartMs &&
+    rangeEndMs <= cache.expandedEndMs;
+
+  if (!hasValidRange) {
+    const bucketEndMs = rangeEndMs + EXPANSION_HORIZON_BUFFER_MS;
+    for (const [href, resource] of Object.entries(cache.resources)) {
+      resource.events = expandIcalToSearchResults(
         resource.ical,
         calendarHref,
         href,
         rangeStartMs,
-        rangeEndMs,
+        bucketEndMs,
         cache.color,
-      ),
-    )
-    .sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+      );
+    }
+    cache.expandedStartMs = rangeStartMs;
+    cache.expandedEndMs = bucketEndMs;
+    changed = true;
+  } else {
+    for (const [href, resource] of Object.entries(cache.resources)) {
+      if (!resource.events) {
+        resource.events = expandIcalToSearchResults(
+          resource.ical,
+          calendarHref,
+          href,
+          rangeStartMs,
+          cache.expandedEndMs!,
+          cache.color,
+        );
+        changed = true;
+      }
+    }
+  }
+
+  const events: PluginSearchResult[] = [];
+  for (const resource of Object.values(cache.resources)) {
+    for (const event of resource.events ?? []) {
+      if (cache.color && event.color !== cache.color) {
+        event.color = cache.color;
+        changed = true;
+      }
+      if (eventOverlapsRange(event, rangeStartMs, rangeEndMs)) {
+        events.push(event);
+      }
+    }
+  }
+  events.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+  return { events, changed };
+};
 
 const syncCalendarIncremental = async (
   http: PluginHttp,
@@ -1362,9 +1419,14 @@ const syncCalendarIncremental = async (
     resources: {},
     updatedAt: 0,
   };
+  let dirty = false;
   if (!cache.color) {
     try {
-      cache.color = await fetchCalendarColor(http, calUrl);
+      const fetchedColor = await fetchCalendarColor(http, calUrl);
+      if (fetchedColor && fetchedColor !== cache.color) {
+        cache.color = fetchedColor;
+        dirty = true;
+      }
     } catch {
       // Colour is optional; keep the provider fallback if the server omits it.
     }
@@ -1399,7 +1461,14 @@ const syncCalendarIncremental = async (
       } catch (retryErr) {
         if (Object.keys(cache.resources).length > 0) {
           PluginAPI.log.warn('[CalDAV] Using cached events after failed resync');
-          return expandCachedCalendar(cache, calendarHref, rangeStartMs, rangeEndMs);
+          const fallback = expandCachedCalendar(
+            cache,
+            calendarHref,
+            rangeStartMs,
+            rangeEndMs,
+          );
+          if (dirty || fallback.changed) await saveCalendarCache(cache);
+          return fallback.events;
         }
         throw retryErr;
       }
@@ -1407,7 +1476,14 @@ const syncCalendarIncremental = async (
       return null;
     } else if (Object.keys(cache.resources).length > 0) {
       PluginAPI.log.warn('[CalDAV] Using cached events after sync failure');
-      return expandCachedCalendar(cache, calendarHref, rangeStartMs, rangeEndMs);
+      const fallback = expandCachedCalendar(
+        cache,
+        calendarHref,
+        rangeStartMs,
+        rangeEndMs,
+      );
+      if (dirty || fallback.changed) await saveCalendarCache(cache);
+      return fallback.events;
     } else {
       throw err;
     }
@@ -1423,11 +1499,17 @@ const syncCalendarIncremental = async (
     changed.set(item.href, item.etag);
   }
   for (const deletedHref of sync.deleted) {
-    delete cache.resources[deletedHref];
+    if (cache.resources[deletedHref]) {
+      delete cache.resources[deletedHref];
+      dirty = true;
+    }
   }
   if (isFullListing) {
     for (const href of Object.keys(cache.resources)) {
-      if (!changed.has(href)) delete cache.resources[href];
+      if (!changed.has(href)) {
+        delete cache.resources[href];
+        dirty = true;
+      }
     }
   }
 
@@ -1459,14 +1541,20 @@ const syncCalendarIncremental = async (
         ical: response.calendarData,
       };
       cache.resources[response.href] = resource;
+      dirty = true;
     }
   }
 
-  cache.syncToken = sync.syncToken;
-  cache.updatedAt = Date.now();
-  await saveCalendarCache(cache);
-
-  return expandCachedCalendar(cache, calendarHref, rangeStartMs, rangeEndMs);
+  if (cache.syncToken !== sync.syncToken) {
+    cache.syncToken = sync.syncToken;
+    dirty = true;
+  }
+  const result = expandCachedCalendar(cache, calendarHref, rangeStartMs, rangeEndMs);
+  if (dirty || result.changed) {
+    cache.updatedAt = Date.now();
+    await saveCalendarCache(cache);
+  }
+  return result.events;
 };
 
 /** Fetch events from a single calendar via REPORT */

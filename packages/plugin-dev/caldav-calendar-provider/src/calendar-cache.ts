@@ -7,9 +7,12 @@
  * (jsdom has no IndexedDB).
  */
 
+import type { PluginSearchResult } from '@super-productivity/plugin-api';
+
 export interface CachedResource {
   etag?: string;
   ical: string;
+  events?: PluginSearchResult[];
 }
 
 export interface CachedCalendar {
@@ -17,6 +20,8 @@ export interface CachedCalendar {
   syncToken?: string;
   ctag?: string;
   color?: string;
+  expandedStartMs?: number;
+  expandedEndMs?: number;
   resources: Record<string, CachedResource>;
   updatedAt: number;
 }
